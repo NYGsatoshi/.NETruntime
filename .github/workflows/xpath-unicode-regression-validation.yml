@@ -1,0 +1,131 @@
+name: XPath Unicode regression validation
+
+on:
+  push:
+    branches:
+      - validation/138571-xpath-unicode
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xpath-unicode-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BASELINE_SHA: dab20082c86be24d0a059e906603af05dd68ac77
+      FIXED_SHA: 8345443fccfbf58f0be9a7f9386c799cde321d7a
+      TEST_PROJECT: src/libraries/System.Private.Xml/tests/System.Private.Xml.Tests.csproj
+      TEST_CLASS: XPathTests.FunctionalTests.CoreFunctionLibrary.StringFunctionsTests
+    steps:
+      - name: Checkout exact implementation revision
+        uses: actions/checkout@v4
+        with:
+          ref: 8345443fccfbf58f0be9a7f9386c799cde321d7a
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install documented native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake llvm lld clang build-essential \
+            python-is-python3 curl git lldb libicu-dev liblttng-ust-dev \
+            libssl-dev libkrb5-dev ninja-build pigz cpio
+          cmake --version
+          df -h
+
+      - name: Build test-only baseline
+        run: |
+          git checkout --detach "$BASELINE_SHA"
+          test "$(git rev-parse HEAD)" = "$BASELINE_SHA"
+          ./build.sh -subset clr+libs -rc Release
+
+      - name: Verify the regression tests fail on the original implementation
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/xpath-validation"
+          set +e
+          ./dotnet.sh build "$TEST_PROJECT" /t:Test /p:XUnitOptions="-class $TEST_CLASS" \
+            2>&1 | tee "$RUNNER_TEMP/xpath-validation/baseline.log"
+          test_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$test_status" -eq 0 ]; then
+            echo "The regression tests unexpectedly passed on the baseline."
+            exit 1
+          fi
+          mapfile -t results < <(find artifacts/bin/System.Private.Xml.Tests -type f -name testResults.xml)
+          test "${#results[@]}" -eq 1
+          cp "${results[0]}" "$RUNNER_TEMP/xpath-validation/baseline.xml"
+          python3 - "$RUNNER_TEMP/xpath-validation/baseline.xml" <<'PY'
+          import collections
+          import sys
+          import xml.etree.ElementTree as ET
+
+          expected = {
+              "StringLength_SupplementaryCharacters": 3,
+              "Substring_SupplementaryCharacters": 3,
+              "Translate_SupplementaryCharacters": 3,
+          }
+          tests = list(ET.parse(sys.argv[1]).getroot().iter("test"))
+          assert tests, "No test results were recorded."
+          failed = collections.Counter(t.get("method") for t in tests if t.get("result") == "Fail")
+          assert failed == expected, f"Unexpected baseline failures: {failed}"
+          for name, count in expected.items():
+              assert sum(t.get("method") == name for t in tests) == count
+          print("All nine regression cases failed on the original implementation.")
+          PY
+          rm "${results[0]}"
+
+      - name: Rebuild the modified XML library at the exact fixed revision
+        run: |
+          git checkout --detach "$FIXED_SHA"
+          test "$(git rev-parse HEAD)" = "$FIXED_SHA"
+          ./dotnet.sh build src/libraries/System.Private.Xml/src/System.Private.Xml.csproj
+
+      - name: Run complete System.Private.Xml test suite
+        shell: bash
+        run: |
+          set +e
+          ./dotnet.sh build "$TEST_PROJECT" /t:Test \
+            2>&1 | tee "$RUNNER_TEMP/xpath-validation/fixed.log"
+          test_status=${PIPESTATUS[0]}
+          set -e
+          mapfile -t results < <(find artifacts/bin/System.Private.Xml.Tests -type f -name testResults.xml)
+          test "${#results[@]}" -eq 1
+          cp "${results[0]}" "$RUNNER_TEMP/xpath-validation/fixed.xml"
+          test "$test_status" -eq 0
+          python3 - "$RUNNER_TEMP/xpath-validation/fixed.xml" <<'PY'
+          import collections
+          import sys
+          import xml.etree.ElementTree as ET
+
+          expected = {
+              "StringLength_SupplementaryCharacters": 3,
+              "Substring_SupplementaryCharacters": 3,
+              "Translate_SupplementaryCharacters": 3,
+          }
+          tests = list(ET.parse(sys.argv[1]).getroot().iter("test"))
+          assert tests, "No test results were recorded."
+          assert all(t.get("result") != "Fail" for t in tests), "Test failures remain."
+          observed = collections.Counter(t.get("method") for t in tests if t.get("method") in expected)
+          passed = collections.Counter(t.get("method") for t in tests
+                                       if t.get("method") in expected and t.get("result") == "Pass")
+          assert observed == expected and passed == expected, (observed, passed)
+          print(f"All nine regression cases passed; {len(tests)} total test results.")
+          PY
+
+      - name: Upload regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xpath-unicode-regression-evidence
+          path: |
+            ${{ runner.temp }}/xpath-validation/
+            artifacts/log/
+          if-no-files-found: warn
+          retention-days: 14

@@ -19,15 +19,15 @@ jobs:
     timeout-minutes: 180
     env:
       BASELINE_SHA: dab20082c86be24d0a059e906603af05dd68ac77
-      FIXED_SHA: 8345443fccfbf58f0be9a7f9386c799cde321d7a
+      FIXED_SHA: cc51c09bd2449ba65f12a81f384f1cda5b2c9d4d
       TEST_PROJECT: src/libraries/System.Private.Xml/tests/System.Private.Xml.Tests.csproj
       TEST_CLASS: XPathTests.FunctionalTests.CoreFunctionLibrary.StringFunctionsTests
     steps:
       - name: Checkout exact implementation revision
         uses: actions/checkout@v4
         with:
-          ref: 8345443fccfbf58f0be9a7f9386c799cde321d7a
-          fetch-depth: 2
+          ref: cc51c09bd2449ba65f12a81f384f1cda5b2c9d4d
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Install documented native build prerequisites
@@ -116,7 +116,9 @@ jobs:
           passed = collections.Counter(t.get("method") for t in tests
                                        if t.get("method") in expected and t.get("result") == "Pass")
           assert observed == expected and passed == expected, (observed, passed)
-          print(f"All nine regression cases passed; {len(tests)} total test results.")
+          legacy = [t for t in tests if t.get("method") == "RegressionTestsTest553"]
+          assert len(legacy) == 3 and all(t.get("result") == "Pass" for t in legacy), legacy
+          print(f"All nine new regression cases and three corrected legacy cases passed; {len(tests)} total test results.")
           PY
 
       - name: Upload regression evidence

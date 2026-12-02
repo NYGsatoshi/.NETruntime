@@ -1342,5 +1342,68 @@ namespace XPathTests.FunctionalTests.CoreFunctionLibrary
 
             Utils.XPathStringTest(kind, xml, testExpression, expected);
         }
+
+        [Theory]
+        [InlineData(Utils.NavigatorKind.XmlDocument)]
+        [InlineData(Utils.NavigatorKind.XPathDocument)]
+        [InlineData(Utils.NavigatorKind.XDocument)]
+        public static void StringLength_SupplementaryCharacters(Utils.NavigatorKind kind)
+        {
+            var navigator = Utils.CreateNavigator(kind, "<root>A\U00010000\U0010FFFFB</root>");
+            Assert.True(navigator.MoveToFirstChild());
+
+            Assert.Equal(4d, (double)navigator.Evaluate("string-length()"));
+            Assert.Equal(4d, (double)navigator.Evaluate("string-length(.)"));
+            Assert.Equal(1d, (double)navigator.Evaluate("string-length('\U00010002')"));
+            Assert.Equal(0d, (double)navigator.Evaluate("string-length('')"));
+            Assert.Equal(2d, (double)navigator.Evaluate("string-length('e\u0301')"));
+        }
+
+        [Theory]
+        [InlineData(Utils.NavigatorKind.XmlDocument)]
+        [InlineData(Utils.NavigatorKind.XPathDocument)]
+        [InlineData(Utils.NavigatorKind.XDocument)]
+        public static void Substring_SupplementaryCharacters(Utils.NavigatorKind kind)
+        {
+            var navigator = Utils.CreateNavigator(kind, "<root/>");
+
+            Assert.Equal("efgh", (string)navigator.Evaluate("substring('abcd\U00010001efgh', 6)"));
+            Assert.Equal("\U00010000", (string)navigator.Evaluate("substring('A\U00010000B', 2, 1)"));
+            Assert.Equal("B", (string)navigator.Evaluate("substring('A\U00010000B', 3)"));
+            Assert.Equal("\U00010000\U0010FFFF", (string)navigator.Evaluate("substring('A\U00010000\U0010FFFFB', 2, 2)"));
+            Assert.Equal("\U0010FFFFB", (string)navigator.Evaluate("substring('A\U00010000\U0010FFFFB', 3, 100)"));
+            Assert.Equal("\U00010000", (string)navigator.Evaluate("substring('A\U00010000B', 1.5, 1.4)"));
+            Assert.Equal("A\U00010000", (string)navigator.Evaluate("substring('A\U00010000B', 0, 3)"));
+            Assert.Equal("A\U00010000B", (string)navigator.Evaluate("substring('A\U00010000B', -1 div 0)"));
+            Assert.Equal("\U00010000B", (string)navigator.Evaluate("substring('A\U00010000B', 2, 1 div 0)"));
+            Assert.Equal("", (string)navigator.Evaluate("substring('A\U00010000B', 4)"));
+            Assert.Equal("", (string)navigator.Evaluate("substring('A\U00010000B', 2, 0)"));
+            Assert.Equal("", (string)navigator.Evaluate("substring('A\U00010000B', 2, -1)"));
+            Assert.Equal("", (string)navigator.Evaluate("substring('A\U00010000B', 0 div 0)"));
+            Assert.Equal("", (string)navigator.Evaluate("substring('A\U00010000B', 1 div 0)"));
+            Assert.Equal("", (string)navigator.Evaluate("substring('A\U00010000B', 2, 0 div 0)"));
+            Assert.Equal("", (string)navigator.Evaluate("substring('A\U00010000B', -1 div 0, 1 div 0)"));
+        }
+
+        [Theory]
+        [InlineData(Utils.NavigatorKind.XmlDocument)]
+        [InlineData(Utils.NavigatorKind.XPathDocument)]
+        [InlineData(Utils.NavigatorKind.XDocument)]
+        public static void Translate_SupplementaryCharacters(Utils.NavigatorKind kind)
+        {
+            var navigator = Utils.CreateNavigator(kind, "<root/>");
+
+            Assert.Equal("ybcd", (string)navigator.Evaluate("translate('abcd', '\U00010001a', 'xy')"));
+            Assert.Equal("a\U00010002c", (string)navigator.Evaluate("translate('abc', 'b', '\U00010002')"));
+            Assert.Equal("x\U00010002", (string)navigator.Evaluate("translate('\U00010001\U00010002', '\U00010001', 'x')"));
+            Assert.Equal("\U00010401x", (string)navigator.Evaluate("translate('\U00010401\U00010001', '\U00010001', 'x')"));
+            Assert.Equal("\U0010FFFF", (string)navigator.Evaluate("translate('\U00010000', '\U00010000', '\U0010FFFF')"));
+            Assert.Equal("ab", (string)navigator.Evaluate("translate('a\U00010000b', '\U00010000', '')"));
+            Assert.Equal("xxz", (string)navigator.Evaluate("translate('\U00010000\U00010000a', '\U00010000\U00010000a', 'xyz')"));
+            Assert.Equal("x", (string)navigator.Evaluate("translate('\U00010000a', '\U00010000a', 'x')"));
+            Assert.Equal("\U00010000b", (string)navigator.Evaluate("translate('ab', 'a', '\U00010000x')"));
+            Assert.Equal("A\U00010000B", (string)navigator.Evaluate("translate('A\U00010000B', '', 'x')"));
+            Assert.Equal("", (string)navigator.Evaluate("translate('', '\U00010000', 'x')"));
+        }
     }
 }

@@ -168,7 +168,8 @@ namespace MS.Internal.Xml.XPath
             string str1 = _argList[0].Evaluate(nodeIterator).ToString()!;
             double num = XmlConvert.XPathRound(XmlConvert.ToXPathDouble(_argList[1].Evaluate(nodeIterator))) - 1;
 
-            if (double.IsNaN(num) || str1.Length <= num)
+            int characterCount = GetCharacterCount(str1);
+            if (double.IsNaN(num) || characterCount <= num)
             {
                 return string.Empty;
             }
@@ -189,28 +190,67 @@ namespace MS.Internal.Xml.XPath
                     }
                     num = 0;
                 }
-                double maxlength = str1.Length - num;
+                double maxlength = characterCount - num;
                 if (num1 > maxlength)
                 {
                     num1 = maxlength;
                 }
-                return str1.Substring((int)num, (int)num1);
+                int start = (int)num;
+                int length = (int)num1;
+                if (characterCount == str1.Length)
+                {
+                    return str1.Substring(start, length);
+                }
+                int startOffset = AdvanceCharacters(str1, 0, start);
+                int endOffset = AdvanceCharacters(str1, startOffset, length);
+                return str1.Substring(startOffset, endOffset - startOffset);
             }
             if (num < 0)
             {
                 num = 0;
             }
-            return str1.Substring((int)num);
+            int offset = characterCount == str1.Length ? (int)num : AdvanceCharacters(str1, 0, (int)num);
+            return str1.Substring(offset);
         }
 
         private double StringLength(XPathNodeIterator nodeIterator)
         {
             if (_argList.Count > 0)
             {
-                return _argList[0].Evaluate(nodeIterator).ToString()!.Length;
+                return GetCharacterCount(_argList[0].Evaluate(nodeIterator).ToString()!);
             }
             Debug.Assert(nodeIterator!.Current != null);
-            return nodeIterator.Current.Value.Length;
+            return GetCharacterCount(nodeIterator.Current.Value);
+        }
+
+        // XPath counts Unicode characters rather than UTF-16 code units.
+        // Preserve isolated surrogate code units in strings not obtained from XML.
+        private static int GetCharacterWidth(string value, int offset) =>
+            char.IsSurrogatePair(value, offset) ? 2 : 1;
+
+        private static int GetCharacterCount(string value)
+        {
+            int offset = value.AsSpan().IndexOfAnyInRange('\uD800', '\uDBFF');
+            int count = value.Length;
+            if (offset >= 0)
+            {
+                for (; offset < value.Length;)
+                {
+                    int width = GetCharacterWidth(value, offset);
+                    count -= width - 1;
+                    offset += width;
+                }
+            }
+            return count;
+        }
+
+        private static int AdvanceCharacters(string value, int offset, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                offset += GetCharacterWidth(value, offset);
+            }
+            return offset;
         }
 
         private string Normalize(XPathNodeIterator nodeIterator)
@@ -258,6 +298,17 @@ namespace MS.Internal.Xml.XPath
             string value = _argList[0].Evaluate(nodeIterator).ToString()!;
             string mapFrom = _argList[1].Evaluate(nodeIterator).ToString()!;
             string mapTo = _argList[2].Evaluate(nodeIterator).ToString()!;
+            if (value.Length == 0 || mapFrom.Length == 0)
+            {
+                return value;
+            }
+            if (value.AsSpan().IndexOfAnyInRange('\uD800', '\uDBFF') >= 0 ||
+                mapFrom.AsSpan().IndexOfAnyInRange('\uD800', '\uDBFF') >= 0 ||
+                mapTo.AsSpan().IndexOfAnyInRange('\uD800', '\uDBFF') >= 0)
+            {
+                return TranslateCharacters(value, mapFrom, mapTo);
+            }
+
             int modifyPos = -1;
             char[] chars = value.ToCharArray();
 
@@ -280,6 +331,45 @@ namespace MS.Internal.Xml.XPath
             }
 
             return new string(chars, 0, modifyPos + 1);
+        }
+
+        private static int GetCharacterValue(string value, int offset, int width) =>
+            width == 2 ? char.ConvertToUtf32(value[offset], value[offset + 1]) : value[offset];
+
+        private static string TranslateCharacters(string value, string mapFrom, string mapTo)
+        {
+            // Store UTF-16 offsets into mapTo, with -1 indicating removal.
+            // The first occurrence of a character in mapFrom determines its mapping.
+            var map = new Dictionary<int, int>();
+            int toOffset = 0;
+            for (int fromOffset = 0; fromOffset < mapFrom.Length;)
+            {
+                int width = GetCharacterWidth(mapFrom, fromOffset);
+                int character = GetCharacterValue(mapFrom, fromOffset, width);
+                map.TryAdd(character, toOffset < mapTo.Length ? toOffset : -1);
+                fromOffset += width;
+                if (toOffset < mapTo.Length)
+                {
+                    toOffset += GetCharacterWidth(mapTo, toOffset);
+                }
+            }
+
+            var result = new StringBuilder(value.Length);
+            for (int offset = 0; offset < value.Length;)
+            {
+                int width = GetCharacterWidth(value, offset);
+                int character = GetCharacterValue(value, offset, width);
+                if (!map.TryGetValue(character, out int replacementOffset))
+                {
+                    result.Append(value, offset, width);
+                }
+                else if (replacementOffset >= 0)
+                {
+                    result.Append(mapTo, replacementOffset, GetCharacterWidth(mapTo, replacementOffset));
+                }
+                offset += width;
+            }
+            return result.ToString();
         }
 
         public override XPathNodeIterator Clone() { return new StringFunctions(this); }

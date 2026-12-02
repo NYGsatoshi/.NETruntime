@@ -29,7 +29,7 @@ namespace XPathTests.FunctionalTests.MiscellaneousCases
         }
 
         /// <summary>
-        /// translate() cannot handle surrogate pair mapping correctly
+        /// A surrogate pair is one XPath character; excess replacement characters are ignored.
         /// </summary>
         [Theory]
         [InlineData(Utils.NavigatorKind.XmlDocument)]
@@ -39,7 +39,8 @@ namespace XPathTests.FunctionalTests.MiscellaneousCases
         {
             var xml = "dummy.xml";
             var testExpression = "translate('+\uD800\uDF30+', '\uD800\uDF30', 'xy')";
-            var expected = @"+xy+";
+            // XPath 1.0 sections 3.6 and 4.2 require the pair to map only to 'x'.
+            var expected = @"+x+";
 
             Utils.XPathStringTest(kind, xml, testExpression, expected);
         }
